@@ -1,8 +1,10 @@
 #include <errno.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "graphics.h"
 
 /* =========================================================================
  * Shared runtime types and limits
@@ -44,12 +46,16 @@ typedef enum {
     ERR_STACK_UNDERFLOW = -2,
     ERR_TYPE_MISMATCH = -3,
     ERR_UNKNOWN_OPERATOR = -4,
-    ERR_INVALID_STATE = -5
+    ERR_INVALID_STATE = -5,
+    ERR_INPUT_LIMIT = -6,
+    ERR_WINDOW = -7,
+    ERR_INVALID_COORDINATE = -8
 } ErrorCode;
 
 typedef struct {
     OperandStack operandStack;
     int lastError;
+    GraphicsState graphics;
 } InterpreterState;
 
 static Object makeNumber(double value)
@@ -193,10 +199,100 @@ int execComparison(InterpreterState *state, const char *op)
  * TEAM MEMBER: Akhtamov Azimjon
  * SRS section: 5.7 - Graphics path operators
  * Operators: newpath, moveto, lineto, stroke, showpage
- * TODO: Implement execGraphics(InterpreterState *state, const char *op).
- * Graphics behavior should log path/state traces to the console, not render
- * a GUI.
+ * Graphics logs go to the console; showpage opens a separate drawing window.
  * ========================================================================= */
+
+static int graphicsFail(InterpreterState *state, int code, const char *message)
+{
+    if (state != NULL) {
+        state->lastError = code;
+    }
+    fflush(stdout);
+    fprintf(stderr, "Graphics error: %s\n", message);
+    return ERROR;
+}
+
+/* Initialize graphics with {0}. Retain stroked geometry for the viewer.
+ * As in SDD 5.7, lineto without a point starts a subpath, stroke consumes
+ * the path, and showpage opens the viewer without clearing the state.
+ */
+int execGraphics(InterpreterState *state, const char *op)
+{
+    bool isMove;
+    bool isLine;
+    int top;
+
+    if (state == NULL || op == NULL) {
+        return graphicsFail(state, ERR_INVALID_STATE,
+                            "null interpreter state or operator");
+    }
+    isMove = strcmp(op, "moveto") == 0;
+    isLine = strcmp(op, "lineto") == 0;
+    if (!isMove && !isLine && strcmp(op, "newpath") != 0 &&
+        strcmp(op, "stroke") != 0 && strcmp(op, "showpage") != 0) {
+        return graphicsFail(state, ERR_UNKNOWN_OPERATOR,
+                            "expected newpath, moveto, lineto, stroke, or showpage");
+    }
+
+    top = state->operandStack.top;
+    if (top < -1 || top >= MAX_OPERAND_STACK) {
+        return graphicsFail(state, ERR_INVALID_STATE,
+                            "operand stack index is out of bounds");
+    }
+    if (isMove || isLine) {
+        const Object *x;
+        const Object *y;
+        if (top < 1) {
+            return graphicsFail(state, ERR_STACK_UNDERFLOW,
+                                "moveto/lineto require two operands");
+        }
+        x = &state->operandStack.items[top - 1];
+        y = &state->operandStack.items[top];
+        if (x->type != TYPE_NUM || y->type != TYPE_NUM) {
+            return graphicsFail(state, ERR_TYPE_MISMATCH,
+                                "moveto/lineto require numeric coordinates");
+        }
+        if (!isfinite(x->data.numVal) || !isfinite(y->data.numVal)) {
+            return graphicsFail(state, ERR_INVALID_COORDINATE,
+                                "coordinates must be finite numbers");
+        }
+        if (state->graphics.pointCount >= MAX_PAGE_POINTS) {
+            return graphicsFail(state, ERR_INPUT_LIMIT,
+                                "page drawing point limit exceeded");
+        }
+        state->graphics.points[state->graphics.pointCount++] =
+            (GraphicsPoint){x->data.numVal, y->data.numVal,
+                            isMove || !state->graphics.hasPoint};
+        state->graphics.x = x->data.numVal;
+        state->graphics.y = y->data.numVal;
+        state->graphics.hasPoint = true;
+        state->operandStack.top = top - 2;
+        printf("[Graphics] %s (%.2f, %.2f)\n", op,
+               state->graphics.x, state->graphics.y);
+    } else {
+        if (strcmp(op, "newpath") == 0) {
+            /* Discard only the pending path; keep previous strokes. */
+            state->graphics.pointCount = state->graphics.paintedCount;
+        } else if (strcmp(op, "stroke") == 0) {
+            state->graphics.paintedCount = state->graphics.pointCount;
+        }
+        if (strcmp(op, "showpage") != 0) {
+            state->graphics.hasPoint = false;
+            state->graphics.x = 0;
+            state->graphics.y = 0;
+        }
+        printf("[Graphics] %s\n", op);
+        if (strcmp(op, "showpage") == 0) {
+            fflush(stdout);
+            if (viewerShow(&state->graphics) != OK) {
+                return graphicsFail(state, ERR_WINDOW,
+                                    "could not open graphics viewer");
+            }
+        }
+    }
+    state->lastError = OK;
+    return OK;
+}
 
 
 /* =========================================================================
@@ -322,6 +418,66 @@ static bool runComparisonTests(void)
     return true;
 }
 
+/* A graphics-only demonstration prompt until the shared evaluator is ready.
+ * Stack and current point persist across input lines. On an error, skip the
+ * remaining line; earlier successful tokens remain applied.
+ */
+static int runGraphicsInteractive(void)
+{
+    static InterpreterState state;
+    char line[MAX_INPUT_LINE_LENGTH];
+
+    state.operandStack.top = -1;
+    printf("Enter numbers and graphics operators in PostScript order. "
+           "Type 'quit' to exit.\n");
+    for (;;) {
+        char *token;
+        size_t length;
+        printf("graphics> ");
+        fflush(stdout);
+        if (fgets(line, sizeof(line), stdin) == NULL) {
+            break;
+        }
+        length = strlen(line);
+        if (length > 0 && line[length - 1] != '\n' && !feof(stdin)) {
+            int ch;
+            while ((ch = getchar()) != '\n' && ch != EOF) {
+                /* Discard an overlong line before executing any of it. */
+            }
+            fprintf(stderr, "Input error: line exceeds %d characters.\n",
+                    MAX_INPUT_LINE_LENGTH - 1);
+            continue;
+        }
+        /* PostScript comments continue through the end of the line. */
+        token = strchr(line, '%');
+        if (token != NULL) {
+            *token = '\0';
+        }
+        token = strtok(line, " \t\r\n");
+        if (token != NULL && (strcmp(token, "quit") == 0 ||
+                              strcmp(token, "exit") == 0)) {
+            if (strtok(NULL, " \t\r\n") == NULL) {
+                break;
+            }
+            fprintf(stderr, "Input error: quit/exit must be entered alone.\n");
+            continue;
+        }
+        while (token != NULL) {
+            Object value;
+            if (parseComparisonOperand(token, &value)) {
+                if (pushOperand(&state, value) != OK) {
+                    fprintf(stderr, "Graphics error: operand stack is full.\n");
+                    break;
+                }
+            } else if (execGraphics(&state, token) != OK) {
+                break;
+            }
+            token = strtok(NULL, " \t\r\n");
+        }
+    }
+    return ferror(stdin) ? 1 : 0;
+}
+
 static int runInteractive(void)
 {
     InterpreterState state;
@@ -405,6 +561,9 @@ static int runInteractive(void)
 
 int main(int argc, char *argv[])
 {
+    if (argc == 2 && strcmp(argv[1], "--graphics") == 0) {
+        return runGraphicsInteractive();
+    }
     if (argc == 2 && strcmp(argv[1], "--test") == 0) {
         if (!runComparisonTests()) {
             fprintf(stderr, "Comparison self-tests failed.\n");
@@ -414,7 +573,7 @@ int main(int argc, char *argv[])
         return 0;
     }
     if (argc != 1) {
-        fprintf(stderr, "Usage: %s [--test]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--test|--graphics]\n", argv[0]);
         return 1;
     }
 

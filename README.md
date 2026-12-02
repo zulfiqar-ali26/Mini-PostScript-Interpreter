@@ -11,7 +11,7 @@
 A team project for Advanced Data Structures: a console-based interpreter for a
 small, documented PostScript subset. The specification is in
 `PostScript_Interpreter_SRS.docx`. This repository currently contains a
-comparison-operator prototype, not a complete PostScript interpreter.
+comparison and graphics-operator prototype, not a complete PostScript interpreter.
 
 ## Current status
 
@@ -20,12 +20,15 @@ comparison-operator prototype, not a complete PostScript interpreter.
 | Arithmetic (SRS 5.2) | Hyoseok Oh | `add`, `sub`, `mul`, `div` | Reserved implementation section in `main.c` |
 | Comparison (SRS 5.3) | Zulfiqar Ali | `eq`, `gt`, `lt` | Implemented with interactive CLI and tests |
 | Stack and output (SRS 5.4) | Ghulam Muhammad | `pop`, `dup`, `exch`, `pstack`; stack support | Reserved implementation section in `main.c` |
-| Graphics (SRS 5.7) | Akhtamov Azimjon | `newpath`, `moveto`, `lineto`, `stroke`, `showpage` | Reserved implementation section in `main.c` |
+| Graphics (SRS 5.7) | Akhtamov Azimjon | `newpath`, `moveto`, `lineto`, `stroke`, `showpage` | Implemented with console traces, separate Windows drawing viewer, and tests |
 | Shared integration | Team | Parser, dictionaries/scopes, control flow, evaluator, `.ps` files | Planned |
 
 The comments in `main.c` use the same section format for each owner's
-implementation area. Coordinate shared types, error codes, and function
-interfaces before implementing or merging the reserved sections.
+implementation area. Graphics adds a `GraphicsState` member to the shared
+`InterpreterState`; initialize it to zero when creating a graphics session.
+`graphics.h` defines the retained page geometry; `window.c` owns the Win32 viewer.
+Coordinate shared types, error codes, and function interfaces when merging
+the remaining sections.
 
 ## Architecture
 
@@ -66,7 +69,7 @@ cd "C:\Data Structures and Algorithm\Semester GWP"
 Compile the C source using C99:
 
 ```powershell
-gcc -std=c99 -Wall -Wextra -Wpedantic main.c -o interpreter.exe
+gcc -std=c99 -Wall -Wextra -Wpedantic -Werror main.c window.c -o interpreter.exe -lgdi32 -luser32
 ```
 
 Start the interactive program:
@@ -115,13 +118,136 @@ replaces both operands with a Boolean result. On failure, it returns `ERROR`,
 sets `state->lastError`, reports the issue to standard error, and preserves
 the operands.
 
+## Graphics interface and demo (Akhtamov Azimjon)
+
+```c
+int execGraphics(InterpreterState *state, const char *op);
+```
+
+Start the graphics demonstration prompt after building:
+
+```powershell
+.\interpreter.exe --graphics
+```
+
+In **CMD**, from the repository directory, you can also run:
+
+```cmd
+build.cmd
+interpreter.exe --graphics
+```
+
+Close a previously running interpreter before rebuilding its executable.
+
+Enter PostScript operand order (`x y operator`). Multiple operators can share
+a line, and operands and the current point persist across lines:
+
+```text
+graphics> newpath
+[Graphics] newpath
+graphics> 100 100 moveto 300 300 lineto stroke showpage
+[Graphics] moveto (100.00, 100.00)
+[Graphics] lineto (300.00, 300.00)
+[Graphics] stroke
+[Graphics] showpage
+graphics> quit
+```
+
+| Operator | Stack effect | Graphics behavior |
+| --- | --- | --- |
+| `newpath` | unchanged | Discards the current path and clears the current point |
+| `moveto` | `x y` consumed | Starts a subpath at `(x, y)` |
+| `lineto` | `x y` consumed | Extends to `(x, y)`; starts a subpath if no point exists |
+| `stroke` | unchanged | Commits the path to the drawing and clears the current point; an empty path is valid |
+| `showpage` | unchanged | Opens a separate drawing window and keeps graphics state |
+
+On Windows, `showpage` opens an A4 portrait page with the stroked lines.
+PostScript coordinates start at the bottom left: x grows right and y grows
+upwards. The page scales when the window is resized. Close the drawing window
+to return to the graphics prompt. Another `showpage` reopens the retained
+drawing, including any strokes added since the previous preview. `newpath`
+discards only an unfinished path; previous strokes remain. Use `stroke` before
+`showpage` to make a path visible.
+
+A visible rectangle for a demo:
+
+```text
+newpath 100 100 moveto 400 100 lineto 400 400 lineto 100 400 lineto 100 100 lineto stroke showpage
+```
+
+The handler returns `OK` on success and clears `lastError`. It validates
+operand count and numeric types before consuming coordinates. Errors return
+`ERROR`, set `lastError`, and preserve operands and graphics state. Invalid
+pointers, stack indices, and unsupported operators are rejected. Diagnostics
+go to stderr; successful `[Graphics]` traces go to stdout with coordinates
+formatted to two decimal places. Non-finite coordinates are rejected. The
+page holds up to `MAX_PAGE_POINTS` (4096) points; reaching the limit fails
+before consuming operands or changing geometry. A viewer creation failure
+sets `ERR_WINDOW`, preserving the page and operands.
+
+The prompt accepts numbers, Booleans (to demonstrate type errors), the five
+graphics operators, `%` comments, and `quit`/`exit` alone. An error skips the
+rest of that line; earlier successful tokens remain applied. This is a demo
+prompt; the shared evaluator and `.ps` file argument support are still planned.
+
+### Design document review and scope
+
+Reviewed against `PostScript_Interpreter_SDD_EN.docx`, especially sections
+1.3 (validate before mutation), 3.1/3.2 (objects and operand stack), 3.8
+(path state), 5.7 (graphics algorithms), and 7.2/8.2 (interfaces and checks).
+The five assigned operators follow its stack effects and console formats.
+`lineto` without a current point and the state-preserving `showpage` follow
+the project's documented semantics.
+
+Following the team's clarification that graphics need a separate window,
+this contribution includes retained geometry and a Win32 GDI drawing viewer.
+The five assigned operators remain the scope; `fill` is not implemented.
+For this interactive prototype, `showpage` opens the viewer immediately;
+the SDD describes opening a combined results viewer at program exit. Terminal
+results remain in the terminal, and only the drawing appears in this window.
+The repository's existing error codes are preserved and extended for drawing
+capacity, invalid coordinates, and viewer errors. The SDD's shared `object.h`,
+positive error category values, combined result lines, and `page*` APIs remain
+future integration work.
+
+The default native viewer requires Windows and links only built-in system
+libraries. For automated tests or console-only use on other systems, build
+with `-DGRAPHICS_HEADLESS` (no GUI libraries needed):
+
+```sh
+gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -DGRAPHICS_HEADLESS main.c window.c -o interpreter
+```
+
+The window creation, painting, and message loop follow the
+[Microsoft Win32 window pattern](https://learn.microsoft.com/en-us/windows/win32/learnwin32/your-first-windows-program).
+
+### Verification
+
+With GCC and Python available, run:
+
+```powershell
+python tests/run_tests.py
+```
+
+The runner builds in a temporary directory using C99 and
+`-Wall -Wextra -Wpedantic -Werror`. Tests cover exact graphics traces,
+coordinate order, path resets, `showpage` preservation, empty/full stacks,
+all nonnumeric object tags in either coordinate position, error atomicity,
+invalid arguments, prompt recovery, retained strokes, drawing capacity, and
+the existing comparison behavior. On Windows it additionally builds the
+native viewer and checks offscreen GDI pixels, coordinate direction, subpath
+separation, pending-path visibility, clipping, resizing, and a hidden window's
+lifecycle. Automated handler tests use `GRAPHICS_HEADLESS`, so no manual
+window dismissal is required. Manually run the rectangle above to check
+the visible window and return to the terminal after closing it.
+
 ## Requirements and conventions
 
 - The target language is a documented subset, not full PostScript.
 - Numbers are stored as `double`; Boolean values have a distinct type.
 - `begin` is intended to create an empty local dictionary and takes no operand.
-- Graphics path operators are console trace/state simulation, not GUI
-  rendering.
+- Graphics path operators print console traces and retain stroked paths for
+  a separate Windows viewer opened by `showpage`.
 - Unsupported PostScript operators should produce a clear error.
 - The complete project should share a tokenizer/evaluator between console and
   `.ps` source input when those modules are implemented.
