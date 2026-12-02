@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title description">
+  <title id="title">Mini PostScript Interpreter</title>
+  <desc id="description">A compact interpreter for a documented PostScript subset</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101a35"/>
+      <stop offset="1" stop-color="#263b68"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#73e0d1"/>
+      <stop offset="1" stop-color="#69a9ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" rx="28" fill="url(#background)"/>
+  <circle cx="1080" cy="40" r="190" fill="#ffffff" opacity=".035"/>
+  <circle cx="1130" cy="265" r="135" fill="#73e0d1" opacity=".06"/>
+  <g transform="translate(88 64)">
+    <rect x="0" y="0" width="172" height="172" rx="34" fill="#ffffff" opacity=".08"/>
+    <path d="M43 32h60l29 29v79H43z" fill="none" stroke="url(#accent)" stroke-width="8" stroke-linejoin="round"/>
+    <path d="M103 32v30h29M62 88h50M62 108h50" fill="none" stroke="url(#accent)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="86" y="151" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" text-anchor="middle">PS</text>
+  </g>
+  <text x="310" y="133" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="700">Mini PostScript Interpreter</text>
+  <text x="313" y="181" fill="#c7d4ee" font-family="Arial, Helvetica, sans-serif" font-size="22">A compact interpreter for a documented PostScript subset</text>
+  <path d="M313 215h82" stroke="url(#accent)" stroke-width="5" stroke-linecap="round"/>
+  <text x="410" y="221" fill="#9eb2d8" font-family="Arial, Helvetica, sans-serif" font-size="16" letter-spacing="2">C99 | DATA STRUCTURES PROJECT</text>
+</svg>

@@ -1,8 +1,12 @@
-# Mini PostScript Interpreter
+<p align="center">
+  <img src="assets/readme-banner.svg" alt="Mini PostScript Interpreter - a compact interpreter for a documented PostScript subset" width="100%">
+</p>
 
-![Language: C99](https://img.shields.io/badge/language-C99-00599C?logo=c)
-![Project status: In progress](https://img.shields.io/badge/status-in%20progress-orange)
-![Scope: PostScript subset](https://img.shields.io/badge/scope-PostScript%20subset-informational)
+<p align="center">
+  <img src="https://img.shields.io/badge/language-C99-00599C?logo=c" alt="Language: C99">
+  <img src="https://img.shields.io/badge/status-in%20progress-orange" alt="Project status: In progress">
+  <img src="https://img.shields.io/badge/scope-PostScript%20subset-informational" alt="Scope: PostScript subset">
+</p>
 
 A team project for Advanced Data Structures: a console-based interpreter for a
 small, documented PostScript subset. The specification is in
