@@ -183,10 +183,113 @@ int execComparison(InterpreterState *state, const char *op)
  * TEAM MEMBER: Ghulam Muhammad
  * SRS section: 5.4 - Stack and output operators
  * Operators: pop, dup, exch, pstack
- * TODO: Implement execStack(InterpreterState *state, const char *op) and
- * printStack(const InterpreterState *state). Add execution-stack support
- * alongside these functions when integrating the evaluator.
+ * Add execution-stack support alongside these functions when integrating
+ * the evaluator.
  * ========================================================================= */
+
+static int failStack(InterpreterState *state, int errorCode,
+                     const char *message)
+{
+    if (state != NULL) {
+        state->lastError = errorCode;
+    }
+    fprintf(stderr, "Stack error: %s\n", message);
+    return ERROR;
+}
+
+static void printObject(const Object *value)
+{
+    switch (value->type) {
+    case TYPE_NUM:
+        printf("%g\n", value->data.numVal);
+        break;
+    case TYPE_BOOL:
+        printf("%s\n", value->data.boolVal ? "true" : "false");
+        break;
+    case TYPE_LITERAL:
+        printf("/%s\n", value->data.strVal);
+        break;
+    case TYPE_NAME:
+        printf("%s\n", value->data.strVal);
+        break;
+    case TYPE_PROC:
+        printf("{%s}\n", value->data.procBody);
+        break;
+    default:
+        printf("<unknown object>\n");
+        break;
+    }
+}
+
+void printStack(const InterpreterState *state)
+{
+    int i;
+
+    if (state == NULL || state->operandStack.top < -1 ||
+        state->operandStack.top >= MAX_OPERAND_STACK) {
+        fprintf(stderr, "Stack error: invalid interpreter state.\n");
+        return;
+    }
+
+    for (i = state->operandStack.top; i >= 0; --i) {
+        printObject(&state->operandStack.items[i]);
+    }
+}
+
+int execStack(InterpreterState *state, const char *op)
+{
+    int top;
+
+    if (state == NULL || op == NULL) {
+        return failStack(state, ERR_INVALID_STATE,
+                         "null interpreter state or operator");
+    }
+
+    top = state->operandStack.top;
+    if (top < -1 || top >= MAX_OPERAND_STACK) {
+        return failStack(state, ERR_INVALID_STATE,
+                         "operand stack index is out of bounds");
+    }
+
+    if (strcmp(op, "pop") == 0) {
+        if (top < 0) {
+            return failStack(state, ERR_STACK_UNDERFLOW,
+                             "pop requires one operand");
+        }
+        state->operandStack.top = top - 1;
+    } else if (strcmp(op, "dup") == 0) {
+        if (top < 0) {
+            return failStack(state, ERR_STACK_UNDERFLOW,
+                             "dup requires one operand");
+        }
+        if (top + 1 >= MAX_OPERAND_STACK) {
+            return failStack(state, ERR_INVALID_STATE,
+                             "operand stack is full");
+        }
+        state->operandStack.items[top + 1] =
+            state->operandStack.items[top];
+        state->operandStack.top = top + 1;
+    } else if (strcmp(op, "exch") == 0) {
+        Object temporary;
+
+        if (top < 1) {
+            return failStack(state, ERR_STACK_UNDERFLOW,
+                             "exch requires two operands");
+        }
+        temporary = state->operandStack.items[top];
+        state->operandStack.items[top] =
+            state->operandStack.items[top - 1];
+        state->operandStack.items[top - 1] = temporary;
+    } else if (strcmp(op, "pstack") == 0) {
+        printStack(state);
+    } else {
+        return failStack(state, ERR_UNKNOWN_OPERATOR,
+                         "expected pop, dup, exch, or pstack");
+    }
+
+    state->lastError = OK;
+    return OK;
+}
 
 
 /* =========================================================================
@@ -322,6 +425,118 @@ static bool runComparisonTests(void)
     return true;
 }
 
+static bool runStackTests(void)
+{
+    InterpreterState state;
+    int i;
+
+    /* pop removes exactly the top operand. */
+    state.operandStack.top = -1;
+    state.lastError = OK;
+    if (pushOperand(&state, makeNumber(10.0)) != OK ||
+        pushOperand(&state, makeNumber(20.0)) != OK ||
+        execStack(&state, "pop") != OK ||
+        state.operandStack.top != 0 ||
+        state.operandStack.items[0].type != TYPE_NUM ||
+        state.operandStack.items[0].data.numVal != 10.0 ||
+        state.lastError != OK) {
+        return false;
+    }
+
+    /* pop on an empty stack fails without changing the stack. */
+    state.operandStack.top = -1;
+    state.lastError = OK;
+    if (execStack(&state, "pop") != ERROR ||
+        state.lastError != ERR_STACK_UNDERFLOW ||
+        state.operandStack.top != -1) {
+        return false;
+    }
+
+    /* dup copies both the type and value of the top operand. */
+    state.operandStack.top = -1;
+    state.lastError = OK;
+    if (pushOperand(&state, makeBoolean(true)) != OK ||
+        execStack(&state, "dup") != OK ||
+        state.operandStack.top != 1 ||
+        state.operandStack.items[0].type != TYPE_BOOL ||
+        state.operandStack.items[1].type != TYPE_BOOL ||
+        !state.operandStack.items[0].data.boolVal ||
+        !state.operandStack.items[1].data.boolVal) {
+        return false;
+    }
+
+    /* dup reports an error when no operand is available. */
+    state.operandStack.top = -1;
+    state.lastError = OK;
+    if (execStack(&state, "dup") != ERROR ||
+        state.lastError != ERR_STACK_UNDERFLOW ||
+        state.operandStack.top != -1) {
+        return false;
+    }
+
+    /* dup cannot write beyond the fixed operand-stack capacity. */
+    state.operandStack.top = -1;
+    state.lastError = OK;
+    for (i = 0; i < MAX_OPERAND_STACK; ++i) {
+        if (pushOperand(&state, makeNumber((double)i)) != OK) {
+            return false;
+        }
+    }
+    if (execStack(&state, "dup") != ERROR ||
+        state.lastError != ERR_INVALID_STATE ||
+        state.operandStack.top != MAX_OPERAND_STACK - 1 ||
+        state.operandStack.items[MAX_OPERAND_STACK - 1].data.numVal !=
+            (double)(MAX_OPERAND_STACK - 1)) {
+        return false;
+    }
+
+    /* exch swaps the complete top two objects. */
+    state.operandStack.top = -1;
+    state.lastError = OK;
+    if (pushOperand(&state, makeNumber(42.0)) != OK ||
+        pushOperand(&state, makeBoolean(false)) != OK ||
+        execStack(&state, "exch") != OK ||
+        state.operandStack.top != 1 ||
+        state.operandStack.items[0].type != TYPE_BOOL ||
+        state.operandStack.items[0].data.boolVal ||
+        state.operandStack.items[1].type != TYPE_NUM ||
+        state.operandStack.items[1].data.numVal != 42.0) {
+        return false;
+    }
+
+    /* exch needs two operands and must preserve a lone operand on failure. */
+    state.operandStack.top = -1;
+    state.lastError = OK;
+    if (pushOperand(&state, makeNumber(7.0)) != OK ||
+        execStack(&state, "exch") != ERROR ||
+        state.lastError != ERR_STACK_UNDERFLOW ||
+        state.operandStack.top != 0 ||
+        state.operandStack.items[0].type != TYPE_NUM ||
+        state.operandStack.items[0].data.numVal != 7.0) {
+        return false;
+    }
+
+    /* pstack accepts an empty stack and does not modify it. */
+    state.operandStack.top = -1;
+    state.lastError = ERR_STACK_UNDERFLOW;
+    if (execStack(&state, "pstack") != OK ||
+        state.lastError != OK ||
+        state.operandStack.top != -1) {
+        return false;
+    }
+
+    /* Unsupported stack-operator names are rejected. */
+    state.operandStack.top = -1;
+    state.lastError = OK;
+    if (execStack(&state, "unknown") != ERROR ||
+        state.lastError != ERR_UNKNOWN_OPERATOR ||
+        state.operandStack.top != -1) {
+        return false;
+    }
+
+    return true;
+}
+
 static int runInteractive(void)
 {
     InterpreterState state;
@@ -406,11 +621,19 @@ static int runInteractive(void)
 int main(int argc, char *argv[])
 {
     if (argc == 2 && strcmp(argv[1], "--test") == 0) {
-        if (!runComparisonTests()) {
+        bool comparisonTestsPassed = runComparisonTests();
+        bool stackTestsPassed = runStackTests();
+
+        if (!comparisonTestsPassed) {
             fprintf(stderr, "Comparison self-tests failed.\n");
+        }
+        if (!stackTestsPassed) {
+            fprintf(stderr, "Stack self-tests failed.\n");
+        }
+        if (!comparisonTestsPassed || !stackTestsPassed) {
             return 1;
         }
-        printf("Comparison self-tests passed.\n");
+        printf("Comparison and stack self-tests passed.\n");
         return 0;
     }
     if (argc != 1) {
