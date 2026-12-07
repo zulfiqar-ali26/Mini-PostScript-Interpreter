@@ -1,0 +1,9 @@
+%!PS
+% Stop-on-error demo (exit code 1). Like a PostScript printer, the job stops at
+% the first error, prints "%%[ Error: ... ]%%", and ignores the rest of the file.
+% The stroked line emitted by showpage before the error still appears in the viewer.
+10 2 mul pstack
+newpath 100 100 moveto 300 300 lineto stroke
+showpage
+10 0 div
+999 pstack

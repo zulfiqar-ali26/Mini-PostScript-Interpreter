@@ -8,121 +8,129 @@
   <img src="https://img.shields.io/badge/scope-PostScript%20subset-informational" alt="Scope: PostScript subset">
 </p>
 
-A team project for Advanced Data Structures: a console-based interpreter for a
-small, documented PostScript subset. The specification is in
-`PostScript_Interpreter_SRS.docx`. This repository currently contains a
-comparison-operator prototype, not a complete PostScript interpreter.
+A team project for Advanced Data Structures: a unified C99 interpreter for a
+documented PostScript subset. The console prompt and `.ps` file runner use the
+same parser, runtime state, operand stack, operator dictionary, and evaluator.
+The graphics operators also provide a native Windows page viewer.
 
-## Current status
+## Team contributions
 
-| Area | Owner | Operators / responsibility | Status |
-| --- | --- | --- | --- |
-| Arithmetic (SRS 5.2) | Hyoseok Oh | `add`, `sub`, `mul`, `div` | Reserved implementation section in `main.c` |
-| Comparison (SRS 5.3) | Zulfiqar Ali | `eq`, `gt`, `lt` | Implemented with interactive CLI and tests |
-| Stack and output (SRS 5.4) | Ghulam Muhammad | `pop`, `dup`, `exch`, `pstack`; stack support | Reserved implementation section in `main.c` |
-| Graphics (SRS 5.7) | Akhtamov Azimjon | `newpath`, `moveto`, `lineto`, `stroke`, `showpage` | Reserved implementation section in `main.c` |
-| Shared integration | Team | Parser, dictionaries/scopes, control flow, evaluator, `.ps` files | Planned |
+| Member | SRS area | Integrated contribution |
+| --- | --- | --- |
+| Hyoseok Oh | 5.2 - Arithmetic | `add`, `sub`, `mul`, and `div`; numeric type checks, division-by-zero and non-finite result handling. |
+| Zulfiqar Ali | 5.3 - Comparison | `eq`, `gt`, and `lt`; number, Boolean, and literal equality; numeric ordering. |
+| Ghulam Muhammad | 5.4 - Stack and output | `pop`, `dup`, `exch`, and `pstack`; shared operand-stack operations and PostScript value formatting. |
+| Akhtamov Azimjon | 5.7 - Graphics | `newpath`, `moveto`, `lineto`, `stroke`, and `showpage`; path-state management and a native Windows GDI viewer. |
+| Team integration | Shared runtime | A streaming lexer/parser, separate-chaining system dictionary, operator dispatch/evaluator, REPL, `.ps` script runner, standardized errors, and integration self-tests. |
 
-The comments in `main.c` use the same section format for each owner's
-implementation area. Coordinate shared types, error codes, and function
-interfaces before implementing or merging the reserved sections.
+The complete implementation is also combined into
+[unified_interpreter.c](./unified_interpreter.c), a single C translation unit
+containing the shared runtime, all member operators, the evaluator, viewer,
+tests, and command-line entry point. This is the canonical file used by the
+build. The original per-member `.c` files remain for ownership and code-review
+clarity; changes to the executable should be made in the unified file.
+
+### Graphics implementation - Akhtamov Azimjon
+
+The graphics module implements the SRS 5.7 path workflow:
+
+- `newpath` discards the current un-stroked path while retaining previously
+  stroked paths on the page.
+- `moveto` starts a subpath and `lineto` adds a segment from the current point.
+  Both consume two numeric coordinates; `lineto` without a current point reports
+  `nocurrentpoint`.
+- `stroke` commits the current path to the page's retained line list.
+- `showpage` closes the current path and opens the Windows GDI viewer. The viewer
+  draws committed paths on an A4-proportioned page using PostScript coordinates
+  (origin at the lower left, measured in points); close the window or press
+  Escape to return.
+- The page buffer is capped at 4096 points. This subset renders stroked lines
+  only; fills, colors, curves, and general PostScript graphics are not included.
+
+The implementation is in [op_graphics.c](./op_graphics.c) and its viewer is in
+[window.c](./window.c).
 
 ## Architecture
 
-The diagram distinguishes the comparison prototype that runs today from the
-full interpreter flow planned by the SRS.
-
 ```mermaid
 flowchart TD
-    User[User] --> CLI[Console input]
-    CLI --> Parser[Current comparison-line parser]
-    Parser --> Values[Typed number or Boolean objects]
-    Values --> Dispatch[Comparison operator handler]
-    Dispatch --> Compare[execComparison: eq, gt, lt]
-    Compare <--> Stack[Operand stack]
-    Compare --> Result[Print true or false]
-
-    Source[Future interactive or .ps source] -. planned .-> Tokenizer[Tokenizer and procedure parser]
-    Tokenizer -. planned .-> Evaluator[Evaluator and operator dispatch]
-    Evaluator -. planned .-> Arithmetic[Arithmetic: Hyoseok]
-    Evaluator -. planned .-> Comparison[Comparison: Ali]
-    Evaluator -. planned .-> StackOutput[Stack and output: Ghulam]
-    Evaluator -. planned .-> Graphics[Graphics trace: Akhtamov]
-    Evaluator -. planned .-> Runtime[Dictionary, scope, and execution stacks]
+    User[User] --> REPL[Interactive prompt]
+    User --> File[.ps script]
+    REPL --> Parser[Streaming lexer]
+    File --> Parser
+    Parser --> Evaluator[Shared evaluator]
+    Evaluator --> Dictionary[Separate-chaining system dictionary]
+    Dictionary --> Operators[16 built-in operators]
+    Operators --> Stack[Shared operand stack]
+    Operators --> Graphics[Graphics path state]
+    Graphics --> Viewer[Windows page viewer on showpage]
+    Evaluator --> Errors[PostScript-style errors]
 ```
 
-## Build and run
+## Build
 
-### Windows PowerShell with MinGW-w64 GCC
+Install MinGW-w64 GCC and ensure `gcc` is available on `PATH`. From the
+repository folder, build the complete application:
 
-Install a C compiler such as MinGW-w64 GCC and ensure `gcc` is available on
-`PATH`. Open PowerShell or the VS Code terminal and change to the project
-folder:
-
-```powershell
-cd "C:\Data Structures and Algorithm\Semester GWP"
+```cmd
+build.cmd
 ```
 
-Compile the C source using C99:
+The build compiles the unified source into one `interpreter.exe`.
 
-```powershell
-gcc -std=c99 -Wall -Wextra -Wpedantic main.c -o interpreter.exe
-```
+## Run
 
-Start the interactive program:
+Start the interactive interpreter:
 
-```powershell
+```cmd
 .\interpreter.exe
 ```
 
-Enter one comparison per line. Type `quit` or `exit` on its own line to stop:
+Enter PostScript expressions at the `PS>` prompt. For example:
 
 ```text
-Enter '<number|Boolean> <eq|gt|lt> <number|Boolean>'. Type 'quit' to exit.
-comparison> 2 lt 3
-true
-comparison> 4 gt 5
+PS> 10 3 sub 2 mul 4 div pstack pop
+3.5
+PS> true false eq pstack pop
 false
-comparison> true eq false
-false
-comparison> quit
+PS> quit
 ```
 
-`eq` accepts two numbers or two Booleans of the same type. `gt` and `lt`
-require two numbers. Invalid input and unsupported operators report an error
-and return to the prompt.
+Run a script file:
 
-Run the built-in comparison self-tests instead of opening the prompt:
+```cmd
+.\interpreter.exe tests\demo.ps
+```
 
-```powershell
+`showpage` opens the Windows graphics viewer when a script or interactive
+session has stroked paths. Close the window or press Escape to return. The
+viewer displays the graphics subset as line paths on an A4-proportioned page.
+
+Run the integrated self-test suite:
+
+```cmd
 .\interpreter.exe --test
 ```
 
-The self-tests cover numeric and Boolean equality, numeric ordering, operand
-underflow, type mismatches, and the requirement that failed validation does
-not consume operands.
+The suite covers the shared stack and dictionary, all 16 operators, parser and
+script execution, error handling, and graphics path state. To verify script
+error behavior, run the intentionally failing example (it exits with status 1):
 
-## Comparison interface
-
-The comparison implementation exposes the shared-state interface:
-
-```c
-int execComparison(InterpreterState *state, const char *op);
+```cmd
+.\interpreter.exe tests\error_demo.ps
 ```
 
-PostScript stack order is `a b`, with `b` on top. On success, the handler
-replaces both operands with a Boolean result. On failure, it returns `ERROR`,
-sets `state->lastError`, reports the issue to standard error, and preserves
-the operands.
+## Supported subset and limits
 
-## Requirements and conventions
-
-- The target language is a documented subset, not full PostScript.
-- Numbers are stored as `double`; Boolean values have a distinct type.
-- `begin` is intended to create an empty local dictionary and takes no operand.
-- Graphics path operators are console trace/state simulation, not GUI
-  rendering.
-- Unsupported PostScript operators should produce a clear error.
-- The complete project should share a tokenizer/evaluator between console and
-  `.ps` source input when those modules are implemented.
+- Arithmetic: `add`, `sub`, `mul`, `div`.
+- Comparisons: `eq`, `gt`, `lt`.
+- Stack/output: `pop`, `dup`, `exch`, `pstack`.
+- Graphics: `newpath`, `moveto`, `lineto`, `stroke`, `showpage`.
+- Boolean constants: `true`, `false`; `quit` stops the current session or job.
+- Numbers use strict decimal syntax. Comments begin with `%`; `/name` pushes a
+  literal name.
+- Procedures, strings, user-defined dictionaries, control flow, and operators
+  outside the list above are not implemented and report an error.
+- Input lines are limited to 511 characters; the operand stack holds at most
+  100 objects and each displayed page stores at most 4096 path points.
 

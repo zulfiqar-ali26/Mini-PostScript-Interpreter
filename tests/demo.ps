@@ -1,0 +1,38 @@
+%!PS
+% Mini PostScript demo: 1 page, 16 team operators + true/false (exit code 0)
+% Console: pstack results.  Viewer: single A4 stroke page emitted by showpage.
+
+% --- 1. Arithmetic + number formatting ---------------------------------------
+100 50 add pstack         % 150
+pop
+1000 1234.567 mul pstack  % 1234567 (not 1.23457e+06)
+pop
+0.1 0.2 add pstack        % 0.3
+pop
+
+% --- 2. Comparison + stack operators -----------------------------------------
+10 3 sub 2 mul 4 div dup 3.5 eq pstack   % true, 3.5
+pop pop
+5 2 gt 2 5 lt true eq pstack             % true, true
+pop pop
+1 2 exch pstack                          % 1, 2
+pop pop
+
+% --- 3. Graphics (single A4 page: square + diagonals + triangle outline) -----
+newpath
+100 500 moveto
+300 500 lineto
+300 700 lineto
+100 700 lineto
+100 500 lineto
+300 700 lineto
+100 700 moveto
+300 500 lineto
+stroke
+newpath
+300 100 moveto
+500 100 lineto
+500 300 lineto
+300 100 lineto
+stroke
+showpage
