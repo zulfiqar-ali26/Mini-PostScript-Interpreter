@@ -49,7 +49,9 @@ typedef enum {
     ERR_INVALID_STATE = -5,
     ERR_INPUT_LIMIT = -6,
     ERR_WINDOW = -7,
-    ERR_INVALID_COORDINATE = -8
+    ERR_INVALID_COORDINATE = -8,
+    ERR_DIV_ZERO = -9,
+    ERR_UNDEFINED_RESULT = -10
 } ErrorCode;
 
 typedef struct {
@@ -180,9 +182,75 @@ int execComparison(InterpreterState *state, const char *op)
  * TEAM MEMBER: Hyoseok Oh
  * SRS section: 5.2 - Arithmetic operators
  * Operators: add, sub, mul, div
- * TODO: Implement execArithmetic(InterpreterState *state, const char *op).
- * Add the implementation in this section using the shared types above.
+ * Adapted from Hyoseok Oh's op_arithmetic.c.
  * ========================================================================= */
+
+static int arithmeticFail(InterpreterState *state, ErrorCode code,
+                          const char *message)
+{
+    if (state != NULL) {
+        state->lastError = code;
+    }
+    fprintf(stderr, "Arithmetic error: %s\n", message);
+    return ERROR;
+}
+
+static bool isArithmeticOperator(const char *op)
+{
+    return strcmp(op, "add") == 0 || strcmp(op, "sub") == 0 ||
+           strcmp(op, "mul") == 0 || strcmp(op, "div") == 0;
+}
+
+int execArithmetic(InterpreterState *state, const char *op)
+{
+    int top;
+    const Object *left;
+    const Object *right;
+    double a, b, result;
+
+    if (state == NULL || op == NULL) {
+        return arithmeticFail(state, ERR_INVALID_STATE, "null state or operator");
+    }
+    if (!isArithmeticOperator(op)) {
+        return arithmeticFail(state, ERR_UNKNOWN_OPERATOR, "expected add, sub, mul, or div");
+    }
+    top = state->operandStack.top;
+    if (top < -1 || top >= MAX_OPERAND_STACK) {
+        return arithmeticFail(state, ERR_INVALID_STATE, "invalid operand stack index");
+    }
+    if (top < 1) {
+        return arithmeticFail(state, ERR_STACK_UNDERFLOW, "operator requires two operands");
+    }
+
+    left = &state->operandStack.items[top - 1];
+    right = &state->operandStack.items[top];
+    if (left->type != TYPE_NUM || right->type != TYPE_NUM) {
+        return arithmeticFail(state, ERR_TYPE_MISMATCH, "operator requires two numbers");
+    }
+    a = left->data.numVal;
+    b = right->data.numVal;
+
+    if (strcmp(op, "add") == 0) {
+        result = a + b;
+    } else if (strcmp(op, "sub") == 0) {
+        result = a - b;
+    } else if (strcmp(op, "mul") == 0) {
+        result = a * b;
+    } else {
+        if (b == 0.0) {
+            return arithmeticFail(state, ERR_DIV_ZERO, "division by zero");
+        }
+        result = a / b;
+    }
+    if (!isfinite(result)) {
+        return arithmeticFail(state, ERR_UNDEFINED_RESULT, "result is not finite");
+    }
+
+    state->operandStack.items[top - 1] = makeNumber(result);
+    state->operandStack.top = top - 1;
+    state->lastError = OK;
+    return OK;
+}
 
 
 /* =========================================================================
@@ -633,22 +701,23 @@ static bool runStackTests(void)
     return true;
 }
 
-/* A graphics-only demonstration prompt until the shared evaluator is ready.
+/* Demonstration prompt for the implemented operators.
  * Stack and current point persist across input lines. On an error, skip the
  * remaining line; earlier successful tokens remain applied.
  */
-static int runGraphicsInteractive(void)
+static int runPostScriptInteractive(bool graphicsOnly)
 {
     static InterpreterState state;
     char line[MAX_INPUT_LINE_LENGTH];
 
     state.operandStack.top = -1;
-    printf("Enter numbers and graphics operators in PostScript order. "
-           "Type 'quit' to exit.\n");
+    printf("Enter %s in PostScript order. Type 'quit' to exit.\n",
+           graphicsOnly ? "numbers and graphics operators" :
+           "numbers, Booleans, and operators (use pstack to see results)");
     for (;;) {
         char *token;
         size_t length;
-        printf("graphics> ");
+        printf("%s> ", graphicsOnly ? "graphics" : "postscript");
         fflush(stdout);
         if (fgets(line, sizeof(line), stdin) == NULL) {
             break;
@@ -681,11 +750,28 @@ static int runGraphicsInteractive(void)
             Object value;
             if (parseComparisonOperand(token, &value)) {
                 if (pushOperand(&state, value) != OK) {
-                    fprintf(stderr, "Graphics error: operand stack is full.\n");
+                    fprintf(stderr, "%s error: operand stack is full.\n",
+                            graphicsOnly ? "Graphics" : "Stack");
                     break;
                 }
-            } else if (execGraphics(&state, token) != OK) {
-                break;
+            } else {
+                int status;
+                if (!graphicsOnly && isArithmeticOperator(token)) {
+                    status = execArithmetic(&state, token);
+                } else if (!graphicsOnly &&
+                           (strcmp(token, "eq") == 0 || strcmp(token, "gt") == 0 ||
+                            strcmp(token, "lt") == 0)) {
+                    status = execComparison(&state, token);
+                } else if (!graphicsOnly &&
+                           (strcmp(token, "pop") == 0 || strcmp(token, "dup") == 0 ||
+                            strcmp(token, "exch") == 0 || strcmp(token, "pstack") == 0)) {
+                    status = execStack(&state, token);
+                } else {
+                    status = execGraphics(&state, token);
+                }
+                if (status != OK) {
+                    break;
+                }
             }
             token = strtok(NULL, " \t\r\n");
         }
@@ -700,7 +786,7 @@ static int runInteractive(void)
 
     state.operandStack.top = -1;
     state.lastError = OK;
-    printf("Enter '<number|Boolean> <eq|gt|lt> <number|Boolean>'. "
+    printf("Enter '<value> <eq|gt|lt|add|sub|mul|div> <value>'. "
            "Type 'quit' to exit.\n");
 
     for (;;) {
@@ -748,7 +834,7 @@ static int runInteractive(void)
         if (op == NULL || rightToken == NULL || extra != NULL) {
             fprintf(stderr,
                     "Input error: expected '<number|Boolean> "
-                    "<eq|gt|lt> <number|Boolean>'.\n");
+                    "<eq|gt|lt|add|sub|mul|div> <number|Boolean>'.\n");
             continue;
         }
         if (!parseComparisonOperand(leftToken, &leftValue) ||
@@ -766,7 +852,9 @@ static int runInteractive(void)
             continue;
         }
 
-        if (execComparison(&state, op) == OK) {
+        int result = isArithmeticOperator(op) ? execArithmetic(&state, op)
+                                              : execComparison(&state, op);
+        if (result == OK) {
             printTop(&state);
         }
     }
@@ -777,7 +865,10 @@ static int runInteractive(void)
 int main(int argc, char *argv[])
 {
     if (argc == 2 && strcmp(argv[1], "--graphics") == 0) {
-        return runGraphicsInteractive();
+        return runPostScriptInteractive(true);
+    }
+    if (argc == 2 && strcmp(argv[1], "--interactive") == 0) {
+        return runPostScriptInteractive(false);
     }
     if (argc == 2 && strcmp(argv[1], "--test") == 0) {
         bool comparisonTestsPassed = runComparisonTests();
@@ -796,7 +887,7 @@ int main(int argc, char *argv[])
         return 0;
     }
     if (argc != 1) {
-        fprintf(stderr, "Usage: %s [--test|--graphics]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--test|--graphics|--interactive]\n", argv[0]);
         return 1;
     }
 
